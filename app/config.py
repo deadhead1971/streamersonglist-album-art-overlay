@@ -161,7 +161,12 @@ DEFAULT_CONFIG = {
         # Card background opacity, 0-100. None = the preset's own (dark 82,
         # light 88, glass 10); glass is capped at 40, minimal has no card.
         "card_opacity": None,
-        "font_size": 20,         # px, base text size
+        "font_size": 20,         # px, title size (and the base for em spacing)
+        # px per field. None = the field's usual proportion of font_size
+        # (position 100%, artist 85%, requester 75%), so it follows the title.
+        "position_size": None,
+        "artist_size": None,
+        "requester_size": None,
         "art_size": 56,          # px, artwork thumbnail square
         # px corner radius on the artwork. 0 is square; half of art_size or
         # more is a circle, so the range has to reach half of art_size's cap.
@@ -182,7 +187,12 @@ DEFAULT_CONFIG = {
         "label_text": "Now playing",
         "preset": "dark",        # dark | light | minimal | glass
         "card_opacity": None,    # 0-100, None = preset's own (see "overlay")
-        "font_size": 26,         # px, title base size
+        "font_size": 26,         # px, title size (and the base for em spacing)
+        # px per field. None = proportion of font_size, as in "overlay"
+        # (label 50%, artist 78%, requester 60%).
+        "label_size": None,
+        "artist_size": None,
+        "requester_size": None,
         "art_size": 160,         # px, artwork square
         "accent": "#4da3ff",     # label / highlight colour
         "animation": "fade",     # slide | fade | none — on song change

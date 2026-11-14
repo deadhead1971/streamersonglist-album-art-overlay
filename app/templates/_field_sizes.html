@@ -1,0 +1,16 @@
+{# Per-field text sizes, shared by both overlay forms. Expects `o` (that
+   overlay's effective options), `fields` ((key, label) pairs), `ratios`
+   (key -> fraction of the title, dashboard.FIELD_SIZE_RATIOS) and `size_max`.
+   Blank = scale with the title; the placeholder shows what that comes to and
+   is kept current by the field-size script in overlay_settings.html. #}
+<div class="grid" data-field-sizes>
+  <label>Title size (px) <input type="number" name="font_size"
+         value="{{ o.font_size }}" min="8" max="{{ size_max }}" data-title-size></label>
+  {% for key, label in fields %}
+  <label>{{ label }} (px) <input type="number" name="{{ key }}"
+         value="{{ '' if o[key] is none else o[key] }}" min="6" max="{{ size_max }}"
+         data-size-ratio="{{ ratios[key] }}"
+         placeholder="{{ (o.font_size * ratios[key]) | round | int }}"></label>
+  {% endfor %}
+</div>
+<p class="muted">Leave a size blank to keep it in proportion to the title.</p>

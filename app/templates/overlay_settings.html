@@ -114,8 +114,11 @@
           put a pale box round every cover, which rarely looks good with no
           text in it. Change either back if you want the box.</p>
         {% with o = opts %}{% include "_card_opacity.html" %}{% endwith %}
+        {% with o = opts, size_max = 72, ratios = field_ratios.overlay,
+                fields = [('position_size', 'Position'), ('artist_size', 'Artist'),
+                          ('requester_size', 'Requested by')] %}
+          {% include "_field_sizes.html" %}{% endwith %}
         <div class="grid">
-          <label>Font size (px) <input type="number" name="font_size" value="{{ opts.font_size }}" min="8" max="72"></label>
           <label>Art size (px) <input type="number" id="queue-art" name="art_size" value="{{ opts.art_size }}" min="16" max="300"></label>
           <label>Art corners (px) <input type="number" id="queue-radius" name="art_radius" value="{{ opts.art_radius }}" min="0" max="150"></label>
           <label>Row gap (px) <input type="number" id="queue-gap" name="row_gap" value="{{ opts.row_gap }}" min="0" max="100"></label>
@@ -191,7 +194,10 @@
     <em>Include the current song</em> unticked.
     {# Sized from the live settings: a fixed hint goes stale the moment the
        art or font size changes, and too narrow a source trims long titles. #}
-    {% set _text_h = (cur_opts.font_size * 3.6) | round(0, 'ceil') | int %}
+    {% set _fs = cur_sizes %}
+    {% set _text_h = ((_fs.label_size if cur_opts.show_label else 0) + _fs.font_size
+                      + _fs.artist_size + _fs.requester_size) * 1.25 %}
+    {% set _text_h = _text_h | round(0, 'ceil') | int %}
     {% set _art_h = cur_opts.art_size if cur_opts.show_artwork else 0 %}
     <p class="muted" style="margin:.6em 0 0"><strong>Size it generously
       wide</strong> — the card paints only as wide as the song title needs and
@@ -293,8 +299,11 @@
             {% endfor %}
           </select></label>
         {% with o = cur_opts %}{% include "_card_opacity.html" %}{% endwith %}
+        {% with o = cur_opts, size_max = 96, ratios = field_ratios.overlay_current,
+                fields = [('label_size', 'Label'), ('artist_size', 'Artist'),
+                          ('requester_size', 'Requested by')] %}
+          {% include "_field_sizes.html" %}{% endwith %}
         <div class="grid">
-          <label>Font size (px) <input type="number" name="font_size" value="{{ cur_opts.font_size }}" min="8" max="96"></label>
           <label>Art size (px) <input type="number" name="art_size" value="{{ cur_opts.art_size }}" min="32" max="600"></label>
           <label>Accent colour <input type="color" name="accent" value="{{ cur_opts.accent }}"></label>
         </div>
@@ -800,6 +809,20 @@
   update();
 })();
 
+// Field sizes: a blank size scales with the title, so its placeholder shows
+// the px that comes to and follows the title box as it is edited.
+document.querySelectorAll('[data-field-sizes]').forEach(group => {
+  const title = group.querySelector('[data-title-size]');
+  const update = () => {
+    const t = parseInt(title.value, 10);
+    if (!(t > 0)) return;
+    group.querySelectorAll('[data-size-ratio]').forEach(inp => {
+      inp.placeholder = Math.round(t * parseFloat(inp.dataset.sizeRatio));
+    });
+  };
+  title.addEventListener('input', update);
+});
+
 /*
   Live preview. Every field in these three forms already exists as a
   query-param override on the overlay itself, so the preview re-implements no
@@ -836,7 +859,8 @@
       values: {
         max_songs: 'max', direction: 'dir', preset: 'preset',
         font_size: 'font_size', art_size: 'art_size', art_radius: 'art_radius',
-        row_gap: 'row_gap', accent: 'accent', animation: 'anim',
+        position_size: 'position_size', artist_size: 'artist_size',
+        requester_size: 'requester_size', row_gap: 'row_gap', accent: 'accent', animation: 'anim',
         anim_speed: 'speed', card_opacity: 'bg'
       }
     },
@@ -852,7 +876,8 @@
       values: {
         layout: 'layout', label_text: 'label_text', preset: 'preset',
         font_size: 'font_size', art_size: 'art_size', accent: 'accent',
-        animation: 'anim', anim_speed: 'speed', card_opacity: 'bg'
+        label_size: 'label_size', artist_size: 'artist_size',
+        requester_size: 'requester_size', animation: 'anim', anim_speed: 'speed', card_opacity: 'bg'
       },
       // Saving an empty label falls back to "Now playing", and the override is
       // ignored when blank — so without this, clearing the box would leave the
@@ -1000,6 +1025,9 @@
         // A number being typed is momentarily blank. Leave it out and let the
         // saved value stand, rather than sending nothing for it.
         if (el && el.value !== '') p.set(spec.values[name], el.value);
+        // A field size is blank on purpose (scale with the title), and has to
+        // say so, or clearing a saved size would not show until it is saved.
+        else if (el && el.dataset.sizeRatio) p.set(spec.values[name], 'auto');
       }
       if (demo && demo.value) {
         // promo=1 as well, so the card can be styled before that overlay's own
