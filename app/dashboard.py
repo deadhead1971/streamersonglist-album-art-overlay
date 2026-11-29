@@ -89,24 +89,44 @@ def merge_songlist(lib: Library, songs: list) -> list:
     Returns the keys of the brand-new entries created, so the caller can send
     just those to the propose job.
     """
-    present_keys = set()
+    # Several SSL songs can share one key: the key drops bracketed parts, so
+    # "If I Could (duet with Alison)" and "If I Could (duet with Trey)" are one
+    # library entry (one song, one cover). Group them so each entry is merged
+    # once. Merging them one by one made the second spelling look like a rename
+    # of the first, so every sync flipped the title and, unless the art was
+    # confirmed, wiped the entry's search state.
+    groups: dict = {}
     for song in songs:
-        title = song.get("title", "")
-        artist = song.get("artist", "")
-        present_keys.add(normalize_key(title, artist))
+        key = normalize_key(song.get("title", ""), song.get("artist", ""))
+        groups.setdefault(key, []).append(song)
+    present_keys = set(groups)
+    for key, group in groups.items():
+        if len(group) > 1:
+            log.info("Sync: %d songlist songs share one library entry: %s",
+                     len(group),
+                     "; ".join(f"{s.get('title', '')} - {s.get('artist', '')}"
+                               for s in group))
 
     added = []
     for key, entry in lib.all_entries().items():
         entry["in_songlist"] = key in present_keys
 
-    for song in songs:
+    for key, group in groups.items():
+        current = lib.all_entries().get(key)
+        # Keep the stored spelling if it is still one of the group's, so the
+        # order SSL returns them in can't cause a rename; else the first.
+        song = next(
+            (s for s in group if current
+             and s.get("title", "") == current.get("title")
+             and s.get("artist", "") == current.get("artist")),
+            group[0],
+        )
         title = song.get("title", "")
         artist = song.get("artist", "")
-        key = normalize_key(title, artist)
-        existed = key in lib.all_entries()
+        existed = current is not None
         entry = lib.ensure_entry(title, artist)
         entry["in_songlist"] = True
-        entry["active"] = song.get("active", True)
+        entry["active"] = any(s.get("active", True) for s in group)
         if not existed:
             added.append(key)
         elif entry["title"] != title or entry["artist"] != artist:
@@ -742,8 +762,10 @@ def api_sync():
     # thought to press Find artwork. Scoped to the new keys: a sync never
     # re-sweeps the whole library behind the user's back.
     proposing = bool(added) and propose_job.start(cfg, keys=added)
+    entries = len({normalize_key(s.get("title", ""), s.get("artist", ""))
+                   for s in songs})
     return jsonify({"ok": True, "total": len(songs), "added": len(added),
-                    "proposing": proposing})
+                    "merged": len(songs) - entries, "proposing": proposing})
 
 
 @app.route("/api/entries")
