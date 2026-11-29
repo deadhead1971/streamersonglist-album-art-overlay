@@ -44,7 +44,11 @@
   body.a-slide .row.exiting { transform: translateX(-2.5em); }
   body.a-slide.dir-row .row.exiting { transform: translateY(-2.5em); }
 
+  /* Field sizes: --*-size is set only when the user picked a px size; unset,
+     each field keeps its proportion of the title (body font-size). The em
+     fallbacks must match dashboard.FIELD_SIZE_RATIOS. */
   .pos {
+    font-size: var(--position-size, 1em);
     font-weight: 700;
     min-width: 1.4em;
     text-align: center;
@@ -62,8 +66,8 @@
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   }
   .title { font-weight: 600; }
-  .artist { opacity: .85; font-size: .85em; }
-  .requester { opacity: .7; font-size: .75em; font-style: italic; }
+  .artist { opacity: .85; font-size: var(--artist-size, .85em); }
+  .requester { opacity: .7; font-size: var(--requester-size, .75em); font-style: italic; }
 
   /* Empty-queue promo. Its text is a sentence, not a song title, so it wraps
      instead of ellipsizing — capped so it breaks at a sane width rather than
@@ -173,8 +177,18 @@
     document.body.style.setProperty(
       "--art-radius", (o.art_radius == null ? 6 : o.art_radius) + "px");
     queueEl.style.gap = o.row_gap + "px";
+    setFieldSizes(o, ["position_size", "artist_size", "requester_size"]);
     if (o.card_alpha == null) document.body.style.removeProperty("--card-alpha");
     else document.body.style.setProperty("--card-alpha", o.card_alpha);
+  }
+
+  // position_size -> --position-size; null removes it (scale with the title).
+  function setFieldSizes(o, keys) {
+    keys.forEach(k => {
+      const v = "--" + k.replace("_", "-");
+      if (o[k] == null) document.body.style.removeProperty(v);
+      else document.body.style.setProperty(v, o[k] + "px");
+    });
   }
 
   const wait = ms => new Promise(r => setTimeout(r, ms));

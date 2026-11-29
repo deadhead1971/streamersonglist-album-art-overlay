@@ -89,24 +89,44 @@ def merge_songlist(lib: Library, songs: list) -> list:
     Returns the keys of the brand-new entries created, so the caller can send
     just those to the propose job.
     """
-    present_keys = set()
+    # Several SSL songs can share one key: the key drops bracketed parts, so
+    # "If I Could (duet with Alison)" and "If I Could (duet with Trey)" are one
+    # library entry (one song, one cover). Group them so each entry is merged
+    # once. Merging them one by one made the second spelling look like a rename
+    # of the first, so every sync flipped the title and, unless the art was
+    # confirmed, wiped the entry's search state.
+    groups: dict = {}
     for song in songs:
-        title = song.get("title", "")
-        artist = song.get("artist", "")
-        present_keys.add(normalize_key(title, artist))
+        key = normalize_key(song.get("title", ""), song.get("artist", ""))
+        groups.setdefault(key, []).append(song)
+    present_keys = set(groups)
+    for key, group in groups.items():
+        if len(group) > 1:
+            log.info("Sync: %d songlist songs share one library entry: %s",
+                     len(group),
+                     "; ".join(f"{s.get('title', '')} - {s.get('artist', '')}"
+                               for s in group))
 
     added = []
     for key, entry in lib.all_entries().items():
         entry["in_songlist"] = key in present_keys
 
-    for song in songs:
+    for key, group in groups.items():
+        current = lib.all_entries().get(key)
+        # Keep the stored spelling if it is still one of the group's, so the
+        # order SSL returns them in can't cause a rename; else the first.
+        song = next(
+            (s for s in group if current
+             and s.get("title", "") == current.get("title")
+             and s.get("artist", "") == current.get("artist")),
+            group[0],
+        )
         title = song.get("title", "")
         artist = song.get("artist", "")
-        key = normalize_key(title, artist)
-        existed = key in lib.all_entries()
+        existed = current is not None
         entry = lib.ensure_entry(title, artist)
         entry["in_songlist"] = True
-        entry["active"] = song.get("active", True)
+        entry["active"] = any(s.get("active", True) for s in group)
         if not existed:
             added.append(key)
         elif entry["title"] != title or entry["artist"] != artist:
@@ -742,8 +762,10 @@ def api_sync():
     # thought to press Find artwork. Scoped to the new keys: a sync never
     # re-sweeps the whole library behind the user's back.
     proposing = bool(added) and propose_job.start(cfg, keys=added)
+    entries = len({normalize_key(s.get("title", ""), s.get("artist", ""))
+                   for s in songs})
     return jsonify({"ok": True, "total": len(songs), "added": len(added),
-                    "proposing": proposing})
+                    "merged": len(songs) - entries, "proposing": proposing})
 
 
 @app.route("/api/entries")
@@ -995,6 +1017,47 @@ def _parse_card_opacity(value):
         return None
 
 
+# Per-field text sizes, (config key, min, max) per overlay. ``font_size`` is the
+# title; each of these is None until the user sets it, meaning "the field's
+# usual proportion of the title" (the ratios live in the overlay CSS and in
+# FIELD_SIZE_RATIOS). Storing a number by default would pin every field and
+# stop them following a change to the title size.
+QUEUE_FIELD_SIZES = (("position_size", 6, 72),
+                     ("artist_size", 6, 72),
+                     ("requester_size", 6, 72))
+CURRENT_FIELD_SIZES = (("label_size", 6, 96),
+                       ("artist_size", 6, 96),
+                       ("requester_size", 6, 96))
+# What a blank size resolves to, as a fraction of the title. Must match the
+# em fallbacks in overlay.html / overlay_current.html.
+FIELD_SIZE_RATIOS = {
+    "overlay": {"position_size": 1.0, "artist_size": 0.85,
+                "requester_size": 0.75},
+    "overlay_current": {"label_size": 0.5, "artist_size": 0.78,
+                        "requester_size": 0.6},
+}
+
+
+def _parse_field_size(value, lo: int, hi: int):
+    """A form/query/config value -> clamped px, or None for "scale with title"."""
+    if value is None or value == "" or value == "auto":
+        return None
+    try:
+        return min(hi, max(lo, int(value)))
+    except (TypeError, ValueError):
+        return None
+
+
+def effective_field_sizes(section: str, opts: dict) -> dict:
+    """Every text field's px size as drawn, blanks resolved against the title."""
+    title = opts.get("font_size") or config.DEFAULT_CONFIG[section]["font_size"]
+    sizes = {"font_size": title}
+    for key, ratio in FIELD_SIZE_RATIOS[section].items():
+        val = opts.get(key)
+        sizes[key] = val if val is not None else round(title * ratio)
+    return sizes
+
+
 def card_alpha(preset: str, card_opacity):
     """
     The alpha the overlay page draws its card at, or None for no card.
@@ -1042,7 +1105,7 @@ _CURRENT_BOOL_KEYS = {
 
 
 def _merge_overlay_options(cfg: dict, args, section: str,
-                           bool_keys: dict, int_specs) -> dict:
+                           bool_keys: dict, int_specs, size_specs=()) -> dict:
     """Effective options for one overlay: defaults + config + query overrides."""
     opts = dict(config.DEFAULT_CONFIG[section])
     opts.update(cfg.get(section, {}))
@@ -1071,6 +1134,11 @@ def _merge_overlay_options(cfg: dict, args, section: str,
     else:
         opts["card_opacity"] = _parse_card_opacity(opts.get("card_opacity"))
     opts["card_alpha"] = card_alpha(opts["preset"], opts["card_opacity"])
+    # Field sizes: a query param always wins, blank included — the settings
+    # preview sends "" to show a size being cleared before it is saved.
+    for key, lo, hi in size_specs:
+        raw = args.get(key) if key in args else opts.get(key)
+        opts[key] = _parse_field_size(raw, lo, hi)
     return opts
 
 
@@ -1082,7 +1150,8 @@ def overlay_options(cfg: dict, args) -> dict:
          ("font_size", "font_size", 8, 72),
          ("art_size", "art_size", 16, 300),
          ("art_radius", "art_radius", 0, 150),
-         ("row_gap", "row_gap", 0, 100)))
+         ("row_gap", "row_gap", 0, 100)),
+        QUEUE_FIELD_SIZES)
     if args.get("dir") in _OVERLAY_DIRECTIONS:
         opts["direction"] = args.get("dir")
     if opts.get("direction") not in _OVERLAY_DIRECTIONS:
@@ -1110,7 +1179,8 @@ def overlay_current_options(cfg: dict, args) -> dict:
     opts = _merge_overlay_options(
         cfg, args, "overlay_current", _CURRENT_BOOL_KEYS,
         (("font_size", "font_size", 8, 96),
-         ("art_size", "art_size", 32, 600)))
+         ("art_size", "art_size", 32, 600)),
+        CURRENT_FIELD_SIZES)
     if args.get("layout") in _CURRENT_LAYOUTS:
         opts["layout"] = args.get("layout")
     if args.get("label_text"):
@@ -1565,6 +1635,9 @@ def overlay_settings_page():
                            queue_loader=str(loader_dir / "overlay_queue.html"),
                            current_loader=str(loader_dir / "overlay_current.html"),
                            cur_opts=cur_opts, current_url=current_url,
+                           cur_sizes=effective_field_sizes("overlay_current",
+                                                           cur_opts),
+                           field_ratios=FIELD_SIZE_RATIOS,
                            promo=cfg.get("promo", {}),
                            has_avatar=bool(_streamer_avatar(cfg)),
                            layouts=_CURRENT_LAYOUTS,
@@ -1606,6 +1679,8 @@ def save_overlay_settings():
     preset = form.get("preset", "dark")
     opts["preset"] = preset if preset in _OVERLAY_PRESETS else "dark"
     opts["card_opacity"] = _parse_card_opacity(form.get("card_opacity"))
+    for key, lo, hi in QUEUE_FIELD_SIZES:
+        opts[key] = _parse_field_size(form.get(key), lo, hi)
     animation = form.get("animation", "slide")
     opts["animation"] = animation if animation in _OVERLAY_ANIMATIONS else "slide"
     speed = form.get("anim_speed", "normal")
@@ -1635,6 +1710,8 @@ def save_overlay_current_settings():
     preset = form.get("preset", "dark")
     opts["preset"] = preset if preset in _OVERLAY_PRESETS else "dark"
     opts["card_opacity"] = _parse_card_opacity(form.get("card_opacity"))
+    for key, lo, hi in CURRENT_FIELD_SIZES:
+        opts[key] = _parse_field_size(form.get(key), lo, hi)
     animation = form.get("animation", "fade")
     opts["animation"] = animation if animation in _OVERLAY_ANIMATIONS else "fade"
     speed = form.get("anim_speed", "normal")

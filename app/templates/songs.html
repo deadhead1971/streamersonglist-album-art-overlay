@@ -212,7 +212,9 @@ document.getElementById('sync-btn').addEventListener('click', async () => {
   const r = await fetch('{{ url_for("api_sync") }}', {method: 'POST'});
   const d = await r.json();
   statusEl.textContent = d.ok
-    ? `Synced ${d.total} songs (${d.added} new).`
+    ? `Synced ${d.total} songs (${d.added} new` +
+      (d.merged ? `; ${d.merged} share artwork with another version, so they are listed once` : '') +
+      ').'
     : `Sync failed: ${d.error}`;
   if (!d.ok) return;
   loadRows();
